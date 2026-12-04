@@ -1,0 +1,63 @@
+# Keeps this redirect site online by itself.
+#
+# GitHub can stop serving a site that is still deployed; in November 2026 it
+# happened to the writings site. Every three hours this job opens
+# https://penpaper0878.github.io/. If GitHub is not serving the redirect page,
+# it asks GitHub to build and publish it again and waits for it to come back.
+# If it does not, the run fails — and GitHub emails the owner about it.
+name: Site watchdog
+
+on:
+  schedule:
+    - cron: '41 */3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write      # ask GitHub to build the site again
+  actions: write    # keep this schedule switched on through quiet months
+
+concurrency:
+  group: site-watchdog
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check the live site, rebuild it if GitHub stopped serving it
+        run: |
+          site="https://${GITHUB_REPOSITORY#*/}/"
+
+          live() {
+            code=$(curl -s -o page.html -w '%{http_code}' --max-time 30 "$site" || true)
+            [ "$code" = 200 ] && grep -q 'Opening the writings' page.html
+          }
+
+          if live; then
+            echo "Online: $site"
+            exit 0
+          fi
+
+          echo "::warning::GitHub is not serving $site — asking it to build the site again."
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds" || echo "::warning::GitHub did not accept the rebuild request."
+
+          for _ in $(seq 1 30); do
+            sleep 30
+            if live; then
+              echo "Back online after a rebuild: $site"
+              exit 0
+            fi
+          done
+
+          echo "::error::$site is still not online after a rebuild. In this repository, open Settings → Pages and check that the site is switched on (Source: Deploy from a branch · main · / (root))."
+          exit 1
+
+      - name: Keep this schedule switched on
+        if: always()
+        # GitHub switches off scheduled jobs in a repository with no activity
+        # for 60 days. Re-enabling it on every run keeps it from going quiet.
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/site-watchdog.yml/enable" || true
