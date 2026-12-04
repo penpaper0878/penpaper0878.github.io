@@ -44,6 +44,9 @@
     return '/' + name + '/writings/' + location.hash;
   }
 
+  // How often to look again while GitHub is not serving the writings.
+  var RETRY_MS = 20000;
+
   var done = false;
   function go(name) {
     if (done) return;
@@ -51,14 +54,35 @@
     var url = destination(name);
     var link = document.getElementById('go');
     if (link) link.href = url;
-    // Already at that exact address and it is still missing: the site itself
-    // is down, so say so instead of reloading forever.
-    if (url === location.pathname + location.search + location.hash) {
-      var note = document.getElementById('note');
-      if (note) note.textContent = 'The site is not answering right now. Please try again in a few minutes.';
-      return;
-    }
-    location.replace(url);
+    arrive(name, url);
+  }
+
+  /* Make sure GitHub is serving the writings before sending anyone there. In
+     November 2026 it stopped for a while, and this page sent every reader
+     straight on to GitHub's own 404. Now it says what is happening and keeps
+     checking, and opens the writings the moment they are back. */
+  function arrive(name, url) {
+    var here = location.pathname + location.search + location.hash;
+    fetch('/' + name + '/writings/manifest.json', { cache: 'no-store' }).then(function (res) {
+      if (res.ok) {
+        if (url === here) location.reload();   // this very address: it is back
+        else location.replace(url);
+        return;
+      }
+      say('GitHub is not serving the writings at the moment. It usually comes back on its ' +
+          'own — this page keeps checking and will open them as soon as they are back.');
+      setTimeout(function () { arrive(name, url); }, RETRY_MS);
+    }, function () {
+      // Could not check at all (offline?). Go anyway — unless that would just
+      // reload this same page forever.
+      if (url !== here) location.replace(url);
+      else say('The writings are not answering right now. Please try again in a few minutes.');
+    });
+  }
+
+  function say(text) {
+    var note = document.getElementById('note');
+    if (note) note.textContent = text;
   }
 
   setTimeout(function () { go(LAST_KNOWN); }, 2500);
